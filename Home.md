@@ -1,3 +1,517 @@
+*** 
+
+EPP622_Test2 - SNP-Calling
+
+***
+
+## Preliminary Steps
+
+### Make a personal directory in `/pickett_shared/teaching/EPP622_Fall2022/analysis_test2/`
+```
+cd ../../pickett_shared/teaching/EPP622_Fall2022/analysis_test2/
+mkdir zsmith10
+```
+---
+## FastQC v0.11.9 : Assess Quality of Sequence Reads.
+
+#### 1. Make a new `fastqc` analysis directory in `/pickett_shared/teaching/EPP622_Fall2022/analysis_test2/zsmith10` and change into it.
+```
+mkdir 1_fastqc
+cd 1_fastqc
+```
+
+#### 2. Symbolically link _Solenopsis invicta_ sequence files to `1_fastqc` directory.
+```
+ln -s ../../../raw_data/solenopsis_invicta_test2/*fastq .
+```
+
+#### 3. Load `fastqc` in `spack`.
+```
+spack load fastqc
+```
+
+#### 4. Process `.fastq` files into `.fastqc` files.
+```
+for file in *.fastq
+do
+    fastqc $file
+done
+```
+
+#### 5. Secure copy files to your computer to view `.html` versions of your `.fastqc` files.
+##### 5a. Open a new local terminal.
+```
+cd desktop
+mkdir test2_1_fastqc
+cd test2_1_fastqc
+scp 'zsmith10@sphinx.ag.utk.edu:/pickett_shared/teaching/EPP622_Fall2022/analysis_test2/zsmith10/1_fastqc/*html' .
+```
+
+##### 5b. View files in a browser to check quality, then return to the sphinx terminal.
+
+## Skewer v0.2.2 : Trim Sequence Reads of Adapter Sequences.
+
+#### 1. Make a new `skewer` analysis directory in `/pickett_shared/teaching/EPP622_Fall2022/analysis_test2/zsmith10` and change into it.
+```
+cd ../
+mkdir 2_skewer
+cd 2_skewer
+```
+
+#### 2. Symbolically link `.fastq` files in the `2_skewer` file.
+```
+ln -s ../../../raw_data/solenopsis_invicta_test2/*fastq .
+```
+
+#### 3. Search for synthetic adapter sequences in each file using the `grep` command. The `-c` flag will print counts of occurrences. 
+##### Note: Illumina adapter sequence: AGATCGGAAGAGCGGTTCAGCAGGAATGCCGAGACCGATCTCGTATGCCGTCTTCTGCTTG
+```
+grep -c 'AGATCGGAAGAGCGGTTCAGCAGGAATGCCGAGACCGATCTCGTATGCCGTCTTCTGCTTG' *.fastq
+```
+###### Example: adapters found in each respective file for this test: 3459, 1106, 3105, and 964.
+
+#### 4. Trim all `.fastq` files of remaining synthetic adapter sequences using a for loop. Note: `skewer` is natively installed on the server and is not loaded using `spack`.
+```
+for f in *fastq
+do
+    BASE=$( basename $f | sed 's/_1.fastq//g')
+    echo $BASE
+
+    /sphinx_local/software/skewer/skewer -t 2 -l 95 -Q 30 -x AGATCGGAAGAGCGGTTCAGCAGGAATGCCGAGACCGATCTCGTATGCCGTCTTCTGCTTG $f -o $BASE
+done
+```
+* the `BASE=$( basename $f | sed 's/_1.fastq//g')` function will define the basename of a file and remove `_1.fastq` from all file names using the `sed` command. `skewer` will automatically add `-trimmed.fastq` to the base file names after analysis.
+* The `-t` flag defines the number of threads for Skewer to use.
+* The `-l` flag defines minimum sequence lengths to keep.
+* The `-Q` flag defines the minimum Phred quality score for sequences.
+
+#### 5. Run `fastqc` on trimmed `.fastq` files to generate `.fastqc` files in `.html` format.
+```
+fastqc *trimmed.fastq
+```
+
+#### 6. Secure copy trimmed `.fastqc.html` files to your local computer.
+##### 6a. Open a new local terminal on your computer.
+```
+cd desktop
+mkdir test2_2_skewer
+cd test2_2_skewer
+scp 'zsmith10@sphinx.ag.utk.edu:/pickett_shared/teaching/EPP622_Fall2022/analysis_test2/zsmith10/2_skewer/*html' .
+```
+##### 6b. View files in a browser to check quality and ensure sequences were removed, then return to the sphinx terminal.
+
+
+
+## BWA v0.7.17 : Burrows-Wheeler Alignment (Aligning Sequences to a Reference)
+
+#### 1. Create a directory in `/pickett_shared/teaching/EPP622_Fall2022/analysis_test2/zsmith10` for `bwa` analyses and change directories to it.
+```
+cd ../
+mkdir 3_bwa
+cd 3_bwa
+```
+
+#### 2. Create a directory to house the reference genome and all pre-indexed files, then symbolically link them.
+```
+mkdir solenopsis_genome_index
+cd solenopsis_genome_index
+ln -s ../../../../raw_data/solenopsis_invicta/genome/UNIL_Sinv_3.0.fasta* .
+```
+
+#### 3. Return to the `3_bwa` directory and symbolically link trimmed `.fastq` files from the `2_skewer` directory.
+```
+cd ../
+ln -s ../2_skewer/*-trimmed.fastq .
+```
+
+#### 4. Load `bwa` v0.7.17 and `samtools` v1.9 using `spack`
+```
+spack load bwa
+spack load samtools@1.9%gcc@8.4.1
+```
+
+#### 5. Create a new script file (file extension = .sh) using `nano`. You may need to load `nano` using `spack`.
+```
+spack load nano
+nano bwa.sh
+```
+
+#### 6. Here, we will use a for loop to: 
+1) Define basenames for our `.fastq` files by removing the ".fastq" text and print to the terminal using `echo`.
+2) Load `bwa` and `samtools` using `spack`.
+3) Run `bwa` to align _S. invicta_ sequences to the reference genome, producing SAM files.
+4) Pipe `bwa` SAM file output into `samtools` to convert files into BAM format (BAM files are in binary format and, thus, take up less storage).
+#### In the open `nano` file, enter the following script:
+```
+for file in *.fastq
+do
+    basename=$(echo "$file" | sed 's/.fastq//')
+    echo $file
+    echo $basename
+
+    spack load bwa
+    spack load samtools@1.9%gcc@8.4.1
+
+    bwa mem -t 6 \
+    solenopsis_genome_index/UNIL_Sinv_3.0.fasta \
+    ${basename}.fastq \
+    | samtools view -bSh \
+    | samtools sort \
+    -@ 3 -m 4G \
+    -o ${basename}_sorted.bam
+done
+```
+* the `-t` flag specified the number of threads for `bwa` to use.
+* the `-bSh` flag in `samtools` converts large SAM files into smaller, binary BAM files with headers.
+* the `-@` flag designates threads for the job in `samtools`.
+* the `-m` flag designates memory for the job in `samtools`.
+
+#### 7. Run the script, which will produce sorted BAM files, using `bash` with the following command:
+```
+bash bwa.sh
+```
+
+#### 8. To assess number of mapped and supplemental reads, and create a script with the following for loop to create read-mapping stats files with `samtools`. Use `bc`'s calculator tool to divide by 4 to correct the number of mapped reads and print them to the terminal using `echo`.
+```
+nano samtools_flagstat.sh
+```
+```
+spack load samtools@1.9
+spack load bc%gcc@8.4.1
+
+for file in *_sorted.bam
+do
+        basename=$(echo $file | sed 's/-trimmed_sorted.bam//')
+        samtools flagstat $basename-trimmed_sorted.bam > $basename-trimmed_sorted.stats
+	
+	echo $basename
+        echo $(cat $basename-trimmed.fastq | wc -l)/4 | bc
+
+done
+```
+
+#### 9. Add read groups to all BAM files for processing in `gatk` using Picard Tools and `samtools`. First, load `java` (for Picard Tools) and `samtools`. 
+```
+spack load openjdk@11.0.8_10%gcc@8.4.1
+spack load samtools@1.9
+```
+
+#### 10. Now, add read groups to each sample and index them using Picard Tools by creating a `picardtools.sh` script and entering the following for loop inside. Note: the Read Group Platform Unit `RGPU` argument does not require meaningful input, so we are using our sample name as a placeholder. 
+```
+nano picardtools.sh
+```
+```
+for f in *_sorted.bam
+do
+        BASE=$( basename $f | sed 's/_sorted.bam*//g' )
+        echo "BASE $BASE"
+        
+	java -jar /pickett_shared/software/picard-2.27.4/picard.jar \
+		AddOrReplaceReadGroups \
+		I=${BASE}_sorted.bam \
+		O=${BASE}_sorted.RG.bam \
+		RGSM=$BASE \
+		RGLB=$BASE \
+		RGPL=illumina \
+		RGPU=$BASE
+	samtools index ${BASE}_sorted.RG.bam
+done
+```  
+
+#### 11. Exit the `nano` text file and run the script using `bash`.
+```
+bash picardtools.sh
+```
+
+#### 12. Double check that BAM files with read groups ( `.RG.bam` files ) actually had read groups added by checking the size of both `.bam` and their corresponding `.RG.bam` files. Add the flag `-lh` to view files in a list with human-readable sizes.
+```
+ls -lh *bam
+```
+
+
+## 4. GATK v4.1.8.1 : Variant Calling
+
+#### 1. Return to your personal directory (`/pickett_shared/teaching/EPP622_Fall2022/analysis_test2/zsmith10`), make a new directory for your `gatk` analyses, and change into it.
+```
+cd ../
+mkdir 4_gatk
+cd 4_gatk
+```
+#### 2. Next, symbolically link the _Solenopsis invicta_ reference genome, BAM files with read groups (`.RG.bam` files), and indexed bam files with read groups (`.RG.bam.bai` files) to the `4_gatk` directory.
+```
+ln -s /pickett_shared/teaching/EPP622_Fall2022/raw_data/solenopsis_invicta/genome/UNIL_Sinv_3.0.fasta .
+ln -s ../3_bwa/*RG.bam* .
+```
+#### 3. Create a reference genome sequence dictionary (a `.dict` file) using `gatk`. Note: `gatk` is natively installed on the server and is not loaded using `spack`.
+```
+/pickett_shared/software/gatk-4.2.6.1/gatk CreateSequenceDictionary -R UNIL_Sinv_3.0.fasta
+```
+#### 4. Index the reference genome `.dict` file using `samtools`, which creates an indexed `.fasta` file with the `.fasta.fai` file type.
+```
+samtools faidx UNIL_Sinv_3.0.fasta
+```
+
+#### 5. Now, write a script in `nano` to call SNPs and indels using the `gatk HaplotypeCaller` to compare variants by creating a `gatk_haplotypecaller.sh` script and entering the following for loop. 
+Note: Files will be output in VCF and GVCF format. Standard VCF files only report detected variant calls, while GVCF files will allow us to recall SNPs/indels by combining across samples as they record all loci regardless of detected variants.
+```
+nano gatk_haplotypecaller.sh
+```
+```
+for f in *_sorted.RG.bam
+do
+        BASE=$( basename $f | sed 's/-trimmed_sorted.RG.bam*//g' )
+        echo "BASE $BASE"
+
+        /pickett_shared/software/gatk-4.2.6.1/gatk HaplotypeCaller \
+        -R UNIL_Sinv_3.0.fasta \
+        -I ${BASE}-trimmed_sorted.RG.bam \
+        -O ${BASE}.vcf
+
+        /pickett_shared/software/gatk-4.2.6.1/gatk HaplotypeCaller \
+        -R UNIL_Sinv_3.0.fasta \
+        -I $f \
+        -O ${BASE}.g.vcf \
+        -ERC GVCF \
+        -bamout ${BASE}_sorted.RG.realigned.bam
+done
+```
+
+#### 6. Exit the `nano` text file and run the script using `bash`.
+```
+bash gatk_haplotypecaller.sh
+```
+
+#### 7. Use `bcftools`'s stats tool to generate stats files for each sample using a for loop. 
+Note: the loop below creates stats files for both GVCF and VCF files. I have added an extra command to automatically delete GVCF stats files in the script because we are only interested in VCF stats files here. 
+```
+nano bcftools_stats.sh
+```
+```
+for f in *.vcf
+do
+        BASE=$( basename $f | sed 's/.vcf//g' )
+        echo "BASE $BASE"
+
+        bcftools stats $BASE.vcf > $BASE.vcf.stats.txt
+done
+
+rm *g.vcf.stats.txt
+```
+
+#### 8. Use `grep` to retrieve SNP counts from the `.stats` files.
+```
+grep 'number of SNPs:' SRR*vcf.stats.txt
+```
+SNPs Output:
+```
+SRR6922141.vcf.stats.txt:SN     0       number of SNPs: 27332
+SRR6922185.vcf.stats.txt:SN     0       number of SNPs: 19653
+SRR6922187.vcf.stats.txt:SN     0       number of SNPs: 25630
+SRR6922236.vcf.stats.txt:SN     0       number of SNPs: 18112
+```
+
+#### 9. Use grep to retrieve indel counts from the `.stats` files.
+```
+grep 'number of indels:' SRR*vcf.stats.txt
+```
+Indels Output:
+```
+SRR6922141.vcf.stats.txt:SN     0       number of indels:       3838
+SRR6922185.vcf.stats.txt:SN     0       number of indels:       3159
+SRR6922187.vcf.stats.txt:SN     0       number of indels:       3466
+SRR6922236.vcf.stats.txt:SN     0       number of indels:       2955
+```
+
+#### 10. Copy the reference genome, reference genome index, all `RG.bam` and `RG.bam.bai` files, and all VCF files to your computer using your local terminal.
+```
+cd desktop
+mkdir test2_4_gatk
+cd test2_4_gatk
+scp 'zsmith10@sphinx.ag.utk.edu:/pickett_shared/teaching/EPP622_Fall2022/analysis_test2/zsmith10/4_gatk/SRR*' .
+scp 'zsmith10@sphinx.ag.utk.edu:/pickett_shared/teaching/EPP622_Fall2022/analysis_test2/zsmith10/4_gatk/UNIL*' .
+```
+
+#### 11. View these files on IGV (igv.org) web app. IGV allows you to visualize whether SNPs in the VCF files are supported, as well as visualize multiple read alignments. The steps for importing files into IGV are as follows.
+1. Import the `.fasta` and `.fai` files for the reference genome under the 'Genome' tab at the same time.
+
+2. Import the `.bam` and `.bai` files for the sample under the 'Track' tab at the same time.
+
+3. Enter the a chromosome and SNP basepair location in the search bar in the following format chromosome:SNP location (example used below: NC_052664.1:5759024), then compare visualized SNPs and indel alignments to your VCF file to see whether SNPs are well-supported based on coverage, genotype likelihoods, etc. **The chromosome identifier is found in the first column, and the basepair location of the SNP is in the second column.** 
+
+4. To refer back to a specific SNP in a VCF file, you can use `grep` to search the basepair at which a SNP occurs, which will yield the entire line of the VCF file containing the SNP.
+```
+grep '5759024' SRR6922141.vcf
+```
+SNP information from `grep`.
+```
+NC_052664.1     5759024 .       T       A       210.96  .       AC=2;AF=1.00;AN=2;DP=17;ExcessHet=0.0000;FS=0.000;MLEAC=2;MLEAF=1.00;MQ=60.00;QD=30.24;SOR=3.611 GT:AD:DP:GQ:PL  1/1:0,5:5:15:225,15,0
+```
+
+
+## 5. GATK v4.1.8.1 : Combining GVCFs and calling SNPs across sample groups
+
+#### 1. Return to your personal directory (`/pickett_shared/teaching/EPP622_Fall2022/analysis_test2/zsmith10`), make a new directory for combined `gatk` analyses, and change into it.
+```
+cd ../
+mkdir 5_gatk_combine
+cd 5_gatk_combine
+```
+
+#### 2. Symbolically link all reference genome files.
+```
+ln -s /pickett_shared/teaching/EPP622_Fall2022/raw_data/solenopsis_invicta/genome/UNIL_Sinv_3.0.fasta .
+ln -s ../4_gatk/UNIL_Sinv_3.0.fasta.fai .
+ln -s ../4_gatk/UNIL_Sinv_3.0.dict .
+```
+
+#### 3. Link all VCF and GVCF files from the 4_gatk directory.
+```
+ln -s /pickett_shared/teaching/EPP622_Fall2022/analysis_test2/zsmith10/4_gatk/*vcf .
+```
+
+#### 4. Write a script named `gatk_combine_gvcf_create.text.sh` by opening a new file in `nano` and entering the following for loop to generate a script containing the text input required to combine GVCF files using the `gatk` CombineGVCF tool.
+
+* Define your reference as the _Solenopsis invictus_ reference genome using the `-R` flag in `gatk`'s CombineGVCFs tool. 
+
+* Append each echo command to the new script file ( `gatk_combine_gvcf_run.sh` ) using `>>`. This will save the text output into a new, ready-to-run script to generate a combined GVCF. (Warning: extra spaces and tabs will break the script!)
+
+```
+nano gatk_combine_gvcf_create.text.sh
+```
+```
+echo "/pickett_shared/software/gatk-4.2.6.1/gatk CombineGVCFs \\
+-R UNIL_Sinv_3.0.fasta \\" >> gatk_combine_gvcf_run.sh
+
+for f in *g.vcf
+do
+        echo "-variant $f \\" >> gatk_combine_gvcf_run.sh
+done
+
+echo "-O solenopsis_combined.g.vcf.gz" >> gatk_combine_gvcf_run.sh
+
+```
+
+#### 5. Now that you have created your `gatk_combined_gvcf_create.txt.sh` script, run it using `bash` to automatically create a script with your GVCF input text files and the `gatk` CombineGVCFs tool commands.
+```
+bash gatk_combine_gvcf_create.text.sh
+```
+
+#### 6. Now that your `gatk_combine_gvcf_run.sh` script has been generated. Use `nano` to ensure the new script reads as intended, and run it using `bash` to generate a combined GVCF file using the `gatk` CombineGVCFs tool.
+```
+bash gatk_combine_gvcf_run.sh
+```
+*Copy of `gatk_combined_gvcf_create.txt.sh` script output text contained in the secondary `gatk_combine_gvcf_run.sh` script.
+```
+/pickett_shared/software/gatk-4.2.6.1/gatk CombineGVCFs \
+-R UNIL_Sinv_3.0.fasta \
+-variant SRR6922141.g.vcf \
+-variant SRR6922185.g.vcf \
+-variant SRR6922187.g.vcf \
+-variant SRR6922236.g.vcf \
+-O solenopsis_combined.g.vcf.gz
+```
+
+#### 7. Now call variants again using the GenotypeGVCFs tool in `gatk` to generate a combined VCF file.
+```
+/pickett_shared/software/gatk-4.2.6.1/gatk --java-options "-Xmx10g" GenotypeGVCFs \
+   -R UNIL_Sinv_3.0.fasta  \
+   -V solenopsis_combined.g.vcf.gz \
+   -O solenopsis_combined.vcf.gz
+```
+
+#### 8. Check the number of SNPs using `bcftools` to create a `.stats.txt` file. Make sure to load `bcftools` in `spack`.
+```
+spack load bcftools
+bcftools stats solenopsis_combined.vcf.gz > solenopsis_combined.vcf.stats.txt
+```
+* Variant information in the file output appears so:
+```
+SN      0       number of samples:      4
+SN      0       number of records:      59869
+SN      0       number of no-ALTs:      0
+SN      0       number of SNPs: 52557
+SN      0       number of MNPs: 0
+SN      0       number of indels:       7442
+SN      0       number of others:       0
+SN      0       number of multiallelic sites:   1235
+SN      0       number of multiallelic SNP sites:       137
+```
+
+#### 9. Before filtering, unzip the `solenopsis_combined.vcf.gz` file in order to view files and ensure filters are working properly along the way.
+```
+gunzip solenopsis_combined.vcf.gz
+```
+
+#### 10. Filter for sequence depth and quality using manual parameters in the `gatk` VariantFiltration tool.
+```
+/pickett_shared/software/gatk-4.2.6.1/gatk VariantFiltration \
+        -R UNIL_Sinv_3.0.fasta  \
+        -V solenopsis_combined.vcf \
+        -O solenopsis_combined.Basicfilters.vcf \
+        -filter-name "basic_filter" -filter "QUAL > 20.0 && DP > 5"
+```
+
+#### 11. Check how many SNPs there are in the `Basicfilters` file using `bcftools` to create a `.stats.txt` file. Load `bcftools` using `spack`, if necessary.
+```
+spack load bcftools
+bcftools stats solenopsis_combined.Basicfilters.vcf > solenopsis_combined.Basicfilters.vcf.stats.txt
+```
+
+#### 12. Now, filter using the 'gatk' recommended filtering parameters to compare filtering. `gatk` filters help with strand bias, filtering for quality based upon depth, etc.
+Note: There is no need to check total SNP counts using `bcftools` because no information is actually removed by filtering, only flagged differently. Thus, output parameters, such as SNP counts, will be identical.
+
+```
+/pickett_shared/software/gatk-4.2.6.1/gatk VariantFiltration \
+        -R UNIL_Sinv_3.0.fasta  \
+        -V solenopsis_combined.vcf \
+        -O solenopsis_combined.GATKfilters.vcf \
+        -filter-name "QD_filter" -filter "QD < 2.0" \
+        -filter-name "FS_filter" -filter "FS > 60.0" \
+        -filter-name "MQ_filter" -filter "MQ < 40.0" \
+        -filter-name "SOR_filter" -filter "SOR > 4.0" \
+        -filter-name "MQRankSum" -filter "MQRankSum < -12.5" \
+        -filter-name "ReadPosRankSum" -filter "ReadPosRankSum < -8.0" 
+```
+#### 13. Gzip the following GVCF files to reduce their storage size:
+* solenopsis_combined.vcf 
+
+* solenopsis_combined.Basicfilters.vcf 
+
+* solenopsis_combined.GATKfilters.vcf 
+```
+gzip solenopsis_combined.vcf
+gzip solenopsis_combined.Basicfilters.vcf
+gzip solenopsis_combined.GATKfilters.vcf
+```
+
+#### 14. Compare filtered and unfiltered files using `bcftools`.
+```
+bcftools stats -f "PASS,." solenopsis_combined.vcf.gz >solenopsis_combined.vcf.stats.txt
+bcftools stats -f "PASS,." solenopsis_combined.Basicfilters.vcf.gz >solenopsis_combined.Basicfilters.vcf.stats.txt
+bcftools stats -f "PASS,." solenopsis_combined.GATKfilters.vcf.gz >solenopsis_combined.GATKfilters.vcf.stats.txt
+```
+
+#### 15. Search for the number of SNPs in each `.stats.txt` file using `grep`.
+```
+grep 'number of SNPs:' *stats.txt
+```
+SNP Output:
+```
+solenopsis_combined.Basicfilters.vcf.stats.txt:SN       0       number of SNPs: 3194
+solenopsis_combined.GATKfilters.vcf.stats.txt:SN        0       number of SNPs: 36851
+solenopsis_combined.vcf.stats.txt:SN                    0       number of SNPs: 52557
+```
+
+#### 16. Search for the number of indels in each `.stats.txt` file using `grep`.
+```
+grep 'number of indels:' *stats.txt
+```
+Indel Output:
+```
+solenopsis_combined.Basicfilters.vcf.stats.txt:SN       0       number of indels:       333
+solenopsis_combined.GATKfilters.vcf.stats.txt:SN        0       number of indels:       5130
+solenopsis_combined.vcf.stats.txt:SN                    0       number of indels:       7442
+```
 
 
 ***
@@ -362,6 +876,173 @@ screen -X -S [session # you want to kill] kill
 ```
 ### Final Thoughts: Neither assembler did a great job of assembling this chromosome. `Flye` produced 750 contigs and 747 scaffolds, while only placing 78.09% of the genome in scaffolds. `Flye` did however place 36.738 MB into main genome scaffolds. On the other hand, `Smartdenovo` placed 93.62% of the main genome in "scaffolds", yet the "scaffold" sequence total was only 27.007 MB. `Smartdenovo` however does not truly scaffold, so these values are actually just contigs. The total number of contigs for `Smartdenovo` was 149.
 
+***
+
+EPP622_Test3_Part2
+
+***
+
+# 6. Minimap 2: Aligning Long Reads to a Reference
+#### 1. Make a new directory to house your `minimap2` alignment analyses.
+```
+mkdir 1_minimap2
+cd 1_minimap2
+```
+
+#### 2. Symbolically link your reference genome and raw reads to this folder.
+```
+ln -s /pickett_shared/teaching/EPP622_Fall2022/raw_data/citrus_test2/Maustralasica_genome.4.fasta
+ln -s /pickett_shared/teaching/EPP622_Fall2022/raw_data/citrus_test2/microcitrus_australasica_pacbio.4.fastq
+ln -s /pickett_shared/teaching/EPP622_Fall2022/raw_data/citrus_test2/microcitrus_australasica_nanopore.4.fastq
+```
+
+#### 3. Create a `minimap2` alignment script in `nano` to align each set of reads to the chromosome 4 reference genome subset.
+##### Arguments:
+* `-ax` the `a` denotes that the input file will be in SAM format, while the `x` denotes the type of sequence data being mapped.
+* `--eqx` writes =/X CIGAR operators into the output file.
+* `-o` denotes the output file names
+* `-t` denotes the number of threads
+* line 6 is the reference
+* line 7 is the input (raw reads)
+* `>& minimap2_output` denotes the output file for logs, metadata, etc.
+#### 3a. Nanopore
+```
+nano nanopore_alignment.sh
+```
+```
+/sphinx_local/software/minimap2-2.24_x64-linux/minimap2 \
+        -ax map-ont \
+        --eqx \
+        -o m_australasica.4_nanopore_alignment.sam \
+        -t 12 \
+        Maustralasica_genome.4.fasta \
+        microcitrus_australasica_nanopore.4.fastq \
+        >& minimap2_output
+```
+#### 3b. PacBio Hifi
+```
+nano hifi_alignment.sh
+```
+```
+/sphinx_local/software/minimap2-2.24_x64-linux/minimap2 \
+        -ax map-hifi \
+        --eqx \
+        -o m_australasica.4_pacbio_alignment.sam \
+        -t 12 \
+        Maustralasica_genome.4.fasta \
+        microcitrus_australasica_pacbio.4.fastq \
+        >& minimap2_output
+```
+#### 4. Run each script using `bash` in its separate screen.
+```
+screen -S hifi_alignment
+bash hifi_alignment.sh
+```
+* CTRL + a + d to detach the screen.
+```
+screen -S nanopore_alignment
+bash nanopore_alignment.sh
+```
+* CTRL + a + d to detach the screen.
+
+#### 5. Load samtools to convert SAM files from minimap2 into BAM files to save space.
+```
+spack load /r67sol
+```
+
+#### 6. Convert SAM files into BAM files to save storage space, then sort and index each BAM file to prepare it for sniffles. We will achieve this by creating a single for loop script in `nano`.
+```
+nano samtools_sam2bam.sh
+```
+```
+for file in *sam
+do
+        basename=$(echo $file | sed 's/.sam//')
+        samtools view -b -@ 2 $basename.sam > $basename.bam
+        samtools sort -@ 2 $basename.bam -o $basename.sorted.bam
+        samtools index $basename.sorted.bam
+
+        echo $basename
+done
+```
+
+#### 7. Run your script with `bash`.
+```
+bash samtools_sam2bam.sh
+```
+
+#### 8. Remove SAM files to save space.
+```
+rm *sam
+```
+
+7. Sniffles: Calling Structural Variants
+
+#### 1. Make a directory to run `sniffles` and change into it.
+```
+mkdir 2_sniffles
+cd 2_sniffles
+```
+
+#### 2. Copy all `.bam` and `.bam.bai` files from `1_minimap2` to this directory.
+```
+cp ../1_minimap2/*.bam .
+cp ../1_minimap2/*.bai .
+```
+
+#### 5. Create a `sniffles` environment (if needed).
+```
+conda create -n sniffles
+conda activate sniffles
+conda install sniffles=2.0
+``` 
+
+#### 5. Prepare a script to call structural variants (SVs) on the indexed BAM files using another for loop to run `sniffles`. These will be output into a VCF file. 
+```
+nano sniffles.sh
+```
+```
+for file in *sorted.bam
+do
+        basename=$(echo $file | sed 's/.sorted.bam//')
+        sniffles --input $basename.sorted.bam --vcf $basename.vcf -t 4
+done
+```
+#### 6. Activate your `sniffles environment.
+```
+conda activate sniffles
+```
+#### 7. Run your `sniffles` script in `bash`.
+```
+bash sniffles.sh
+```
+#### 8. Deactivate your `sniffles` conda environment.
+``` 
+conda deactivate
+```
+#### 9. Create a `tabix` environment (if necessary) to calculate VCF stats and activate it.
+```
+conda create -n tabix -c bioconda tabix 
+conda activate tabix
+```
+#### 10. Tabix requires `vcf` files to be compressed into `vcf.gz` files. `Tabix` does not play nicely with gzipped files, so `bgzip` them instead.
+```
+bgzip *.vcf
+```
+#### 11. Write a quick for loop in a text file (`nano`) to run tabix on your files.
+```
+nano tabix.sh
+```
+```
+for file in *vcf.gz
+do
+        tabix $file
+done
+```
+#### 12. Deactivate your `Tabix` conda environment.
+```
+conda deactivate
+```
 
 ***
 
